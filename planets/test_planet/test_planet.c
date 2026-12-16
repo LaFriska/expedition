@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <stdlib.h>
 #include <stdio.h>
 #include <sys/types.h>
@@ -5,15 +6,17 @@
 #include <netdb.h>
 #include <string.h>
 #include <unistd.h>
+#include <errno.h>
 
 #define LISTENQ 1024
 #define MAP_COLS 16
 #define MAP_ROWS 16
+#define VISION_DEPTH 3
 #define SEED 1234
 
 /*
 test planet 2.0:
-- Map is 256 by 256, rover knows its own coordinates and can see 3 blocks forward.
+- Map is 256 by 256, rover knows its own coordinates and can see some blocks forward.
 - Each grid has a 1/10 chance there is an obstacle (rock)
 - Outpost is randomly placed
 - Rover is placed randomly.
@@ -24,6 +27,21 @@ Rover protocol:
 - 1 means up
 - 2 means right
 - 3 means down
+
+Rover vision:
+Row by row starting from the row nearest to the rover.
+First row the rover always sees 3 blocks, then increases by 2
+symmetrically (triangle shape). Message prepended with its length.
+If any of these blocks are out of bounds, then the character is replaced with a hashtag '#'.
+For example, if rover receives @..#@.@.##$.@.@. 
+
+It means the rover sees:
+       $.@.@
+       @.@.
+       @..
+        1
+
+In this case, we have a vision depth of 3.
 */
 
 /*
@@ -35,10 +53,20 @@ Map is stored as ASCII.
 
 */
 char map[MAP_ROWS][MAP_COLS];
+
+typedef enum {
+  LEFT,
+  UP,
+  RIGHT,
+  DOWN
+} direction_t;
+
 int rover_r;
 int rover_c;
 int outpost_r;
 int outpost_c;
+
+direction_t rover_direction = UP;
 
 void gai_error(int code, char *msg) { /* getaddrinfo-style error */
   fprintf(stderr, "%s: %s\n", msg, gai_strerror(code));
@@ -125,14 +153,98 @@ void print_map(){
 }
 
 /*
+Sends vision information to the rover.
+*/
+int send_vision(int connfd){
+    int r_delta_1, c_delta_1;
+    int r_delta_2, c_delta_2;
+    switch(rover_direction){
+        case LEFT:
+            r_delta_1 = 0;
+            c_delta_1 = -1;
+            r_delta_2 = -1;
+            c_delta_2 = 0;
+            break;
+        case UP:
+            r_delta_1 = -1;
+            c_delta_1 = 0;
+            r_delta_2 = 0;
+            c_delta_2 = 1;
+            break;
+        case RIGHT:
+            r_delta_1 = 0;
+            c_delta_1 = 1;
+            r_delta_2 = 1;
+            c_delta_2 = 0;
+            break;
+        case DOWN:
+            r_delta_1 = 1;
+            c_delta_1 = 0;
+            r_delta_2 = 0;
+            c_delta_2 = -1;
+            break;
+        default:
+            printf("unknown rover direction detected\n");
+            return -1;
+    }
+    
+    // calculate the number of bytes we need to store message.
+    // sum 2i + n
+    // = n + sum 2i
+    // = n + 2 sum i
+    // then
+    // sum i = (n / 2) * (1 + n)
+    // => sum 2i + n = n + 2 * ((n + n*2)/2)
+    int n = VISION_DEPTH + 1;
+    int sz = n + 2 * ((n+n*2)/2);
+    sz--; // minus the initial 1 in the geometric sequence.
+    char *message = (char *) malloc(sz);
+    int i = 0;
+    int r, c;
+    for(int depth = 1; depth < VISION_DEPTH; depth++){
+        int r = rover_r + r_delta_1 * depth + -1 * r_delta_2 * depth;
+        int c = rover_c + c_delta_1 * depth + -1 * c_delta_2 * depth; 
+        for(int j = 0; j < 2 * depth + 1; j++){
+            if(r < 0 || r >= MAP_ROWS || c < 0 || c >= MAP_COLS){
+                message[i] = '#';
+            }else{
+                message[i] = map[r][c];
+            }
+            i++;
+        }
+        
+    }
+    
+    printf("vision message: %s", message);
+    
+    // first send length;
+    int res = send(connfd, &sz, sizeof(int), 0);
+    if(res != sizeof(int)){
+        perror("send");
+        return -1;
+    }
+    //now send the msg
+    res = send(connfd, message, sz, 0);
+    if(res != sz){
+        perror("send");
+        return -1;
+    }
+    
+    return 0;
+}
+
+/*
 Serves one connection to a rover, return whether or not the game has won.
 */
 int serve_rover(int connfd){
     ssize_t r;
     char byte;
-    int new_rover_r = rover_r;
-    int new_rover_c = rover_c;
+    int new_rover_r, new_rover_c;
+    direction_t new_rover_direction;
     while(rover_r != outpost_r || rover_c != outpost_c){
+        new_rover_r = rover_r;
+        new_rover_c = rover_c;
+        new_rover_direction = rover_direction;
         print_map();
         r = recv(connfd, &byte, 1, 0);
         if(r == -1){
@@ -142,20 +254,21 @@ int serve_rover(int connfd){
             printf("connection closed\n");
             return 0;
         }
-        switch(byte){
-            case 0: {
+        new_rover_direction = (direction_t) byte;
+        switch(new_rover_direction){
+            case LEFT: {
                 new_rover_c--; //left
                 break;
             }
-            case 1: {
+            case UP: {
                 new_rover_r--; //up
                 break;
             }
-            case 2: {
+            case RIGHT: {
                 new_rover_c++; //right
                 break;
             }
-            case 3: {
+            case DOWN: {
                 new_rover_r++; //down
                 break;
             }
@@ -170,7 +283,7 @@ int serve_rover(int connfd){
         if(map[new_rover_r][new_rover_c] == '@'){
             continue;
         }
-        
+        rover_direction = new_rover_direction;
         map[rover_r][rover_c] = '.';
         map[new_rover_r][new_rover_c] = '1';
         rover_r = new_rover_r;
@@ -182,6 +295,7 @@ int serve_rover(int connfd){
     if(r == -1){
         printf("send failed\n");
     }
+    print_map();
     printf("Win!\n");
     return 1;
 }
