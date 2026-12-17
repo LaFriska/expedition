@@ -246,6 +246,7 @@ int serve_rover(int connfd){
         new_rover_c = rover_c;
         new_rover_direction = rover_direction;
         print_map();
+        send_vision(connfd);
         r = recv(connfd, &byte, 1, 0);
         if(r == -1){
             printf("recv failed\n");
