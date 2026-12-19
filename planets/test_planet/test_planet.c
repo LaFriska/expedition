@@ -1,4 +1,3 @@
-#include <cstdio>
 #include <stdlib.h>
 #include <stdio.h>
 #include <sys/types.h>
@@ -202,8 +201,8 @@ int send_vision(int connfd){
     int i = 0;
     int r, c;
     for(int depth = 1; depth < VISION_DEPTH; depth++){
-        int r = rover_r + r_delta_1 * depth + -1 * r_delta_2 * depth;
-        int c = rover_c + c_delta_1 * depth + -1 * c_delta_2 * depth; 
+        r = rover_r + r_delta_1 * depth + -1 * r_delta_2 * depth;
+        c = rover_c + c_delta_1 * depth + -1 * c_delta_2 * depth; 
         for(int j = 0; j < 2 * depth + 1; j++){
             if(r < 0 || r >= MAP_ROWS || c < 0 || c >= MAP_COLS){
                 message[i] = '#';
