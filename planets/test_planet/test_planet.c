@@ -200,21 +200,24 @@ int send_vision(int connfd){
     char *message = (char *) malloc(sz);
     int i = 0;
     int r, c;
-    for(int depth = 1; depth < VISION_DEPTH; depth++){
+    for(int depth = 1; depth <= VISION_DEPTH; depth++){
         r = rover_r + r_delta_1 * depth + -1 * r_delta_2 * depth;
-        c = rover_c + c_delta_1 * depth + -1 * c_delta_2 * depth; 
+        c = rover_c + c_delta_1 * depth + -1 * c_delta_2 * depth;
         for(int j = 0; j < 2 * depth + 1; j++){
+            printf("(%i, %i)\n", r, c);
             if(r < 0 || r >= MAP_ROWS || c < 0 || c >= MAP_COLS){
                 message[i] = '#';
             }else{
                 message[i] = map[r][c];
             }
             i++;
+            r += r_delta_2;
+            c += c_delta_2;
         }
         
     }
     
-    printf("vision message: %s", message);
+    printf("vision message: %s\n", message);
     
     // first send length;
     int res = send(connfd, &sz, sizeof(int), 0);
